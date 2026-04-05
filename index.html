@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SNIPER V6.1 MARK READY</title>
+  <style>
+    :root{--bg:#08111f;--card:#0d1a30;--line:#27425f;--text:#eef4ff;--muted:#9fb2d0;--green:#34d399;--yellow:#fbbf24;--red:#ef4444;--blue:#60a5fa}
+    *{box-sizing:border-box} body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:var(--text)}
+    .wrap{max-width:1500px;margin:auto;padding:18px}.grid{display:grid;gap:16px}.hero{grid-template-columns:2fr 1fr}.summary{grid-template-columns:repeat(5,1fr)}.controls{grid-template-columns:1.5fr 1fr 1fr auto}.cards{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}.title{font-size:36px;font-weight:900;margin:0 0 8px}.small{font-size:13px;color:var(--muted)}.metric{font-size:32px;font-weight:900}
+    input,select,button{width:100%;padding:12px 14px;border-radius:12px;border:1px solid #33506f;background:#12253e;color:#eef4ff} button{cursor:pointer;font-weight:800}
+    .primary{background:linear-gradient(135deg,#34d399,#6ee7b7);color:#082316;border:none}.warn{background:linear-gradient(135deg,#fbbf24,#fde68a);color:#3f2900;border:none}
+    .pill{display:inline-block;margin:4px 4px 0 0;padding:6px 10px;border-radius:999px;background:#102038;border:1px solid #35526f;font-size:12px}
+    .strong{background:#154634;color:#a6f0cc}.watch{background:#574517;color:#ffe494}.block{background:#592129;color:#ffb1b1}.odd{background:#173b63;color:#b9d8ff}
+    @media(max-width:1100px){.hero,.summary,.controls{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="grid hero">
+    <div class="card">
+      <div class="title">SNIPER V6.1 MARK READY</div>
+      <div class="small">Base estável para Vercel. Sem API externa. Sem tela vazia. Mostra jogos, aplica ranking, pressão e destaque de odd escondida.</div>
+      <div class="small" style="margin-top:8px">Janela padrão: jogos nas próximas 3 horas. Dá para trocar no seletor.</div>
+    </div>
+    <div class="card">
+      <div id="mode"><b>Modo: inicializando</b></div>
+      <button id="refresh" class="primary" style="margin-top:10px">Buscar jogos</button>
+      <button id="health" class="warn" style="margin-top:10px">Testar API</button>
+      <div id="notice" class="small" style="margin-top:12px">Aguardando…</div>
+    </div>
+  </div>
+
+  <div style="height:16px"></div>
+
+  <div class="grid summary">
+    <div class="card"><div class="small">Jogos</div><div id="mTotal" class="metric">0</div></div>
+    <div class="card"><div class="small">Forte</div><div id="mStrong" class="metric">0</div></div>
+    <div class="card"><div class="small">Observar</div><div id="mWatch" class="metric">0</div></div>
+    <div class="card"><div class="small">Bloqueado</div><div id="mBlock" class="metric">0</div></div>
+    <div class="card"><div class="small">Odd escondida</div><div id="mOdd" class="metric">0</div></div>
+  </div>
+
+  <div style="height:16px"></div>
+
+  <div class="grid controls">
+    <input id="search" placeholder="Buscar por liga ou time">
+    <select id="filterStatus">
+      <option value="all">Todos</option>
+      <option value="FORTE">Só forte</option>
+      <option value="OBSERVAR">Só observar</option>
+      <option value="BLOQUEADO">Só bloqueado</option>
+      <option value="ODD">Só odd escondida</option>
+    </select>
+    <select id="windowHours">
+      <option value="3">Próximas 3h</option>
+      <option value="6">Próximas 6h</option>
+      <option value="12">Próximas 12h</option>
+    </select>
+    <button id="clearFilters">Limpar</button>
+  </div>
+
+  <div style="height:16px"></div>
+
+  <div class="card">
+    <div><b>Top 3</b></div>
+    <div id="top3" class="small" style="margin-top:10px">Ainda sem 3 jogos fortes.</div>
+  </div>
+
+  <div style="height:16px"></div>
+
+  <div class="card">
+    <div><b>Odd escondida</b></div>
+    <div id="oddBox" class="small" style="margin-top:10px">Ainda sem odd escondida clara.</div>
+  </div>
+
+  <div style="height:16px"></div>
+
+  <div id="cards" class="grid cards"></div>
+</div>
+<script>
+let games = [];
+const $ = (id) => document.getElementById(id);
+
+function analyze(g){
+  let score = 0;
+  let reasons = [];
+  let blocked = false;
+  const teams = (String(g.home||'') + ' ' + String(g.away||'')).toLowerCase();
+  const league = String(g.league||'').toLowerCase();
+
+  if (g.gfHome >= 30 && g.gaHome >= 25) { score += 18; reasons.push('casa faz e sofre'); }
+  if (g.gfAway >= 30 && g.gaAway >= 25) { score += 18; reasons.push('fora faz e sofre'); }
+  if (g.gfHome >= g.gaAway) { score += 12; reasons.push('pressão casa'); }
+  if (g.gfAway >= g.gaHome) { score += 12; reasons.push('pressão fora'); }
+
+  if (g.oddHome != null && g.oddAway != null) {
+    const diff = Math.abs(g.oddHome - g.oddAway);
+    if (diff <= 0.40) { score += 20; reasons.push('odds equilibradas'); }
+    else if (diff <= 0.75) { score += 8; reasons.push('odds aceitáveis'); }
+    else if (diff > 1.00) { blocked = true; reasons.push('odds desbalanceadas'); }
+  }
+
+  if (g.leagueType === 'small') { score += 14; reasons.push('liga pequena'); }
+  else if (g.leagueType === 'normal') { score += 6; reasons.push('liga normal'); }
+  else { score -= 8; reasons.push('liga grande'); }
+
+  if (league.includes('espanha') || league.includes('spain')) score += 6;
+  if (league.includes('argentina')) score += 6;
+  if (league.includes('alemanha') || league.includes('germany')) score += 4;
+
+  const giants = ['psg','man city','manchester city','bayern','real madrid'];
+  if (giants.some(x => teams.includes(x))) { blocked = true; reasons.push('gigante no jogo'); }
+  if (g.gfHome < 20 || g.gfAway < 20) { blocked = true; reasons.push('time marca pouco'); }
+
+  score = Math.max(0, Math.min(95, Math.round(score)));
+  let status = 'OBSERVAR';
+  let badge = 'watch';
+  if (blocked || score < 55) { status = 'BLOQUEADO'; badge = 'block'; }
+  else if (score >= 75) { status = 'FORTE'; badge = 'strong'; }
+
+  const oddHidden = !blocked && g.leagueType === 'small' && ((g.oddHome >= 2.70 && g.oddHome <= 3.40) || (g.oddAway >= 2.70 && g.oddAway <= 3.40));
+  return { ...g, score, status, badge, reasons, oddHidden };
+}
+
+function inWindow(g, hours){
+  const now = new Date();
+  const gameTime = new Date(g.time);
+  const diffMin = (gameTime - now) / 60000;
+  return diffMin >= 0 && diffMin <= hours * 60;
+}
+
+function render(){
+  const q = $('search').value.trim().toLowerCase();
+  const fs = $('filterStatus').value;
+  const hours = Number($('windowHours').value || 3);
+
+  const analyzed = games.map(analyze).filter(g => inWindow(g, hours));
+  let view = analyzed.filter(g => {
+    if (q && !(g.league + ' ' + g.home + ' ' + g.away).toLowerCase().includes(q)) return false;
+    if (fs === 'FORTE' && g.status !== 'FORTE') return false;
+    if (fs === 'OBSERVAR' && g.status !== 'OBSERVAR') return false;
+    if (fs === 'BLOQUEADO' && g.status !== 'BLOQUEADO') return false;
+    if (fs === 'ODD' && !g.oddHidden) return false;
+    return true;
+  }).sort((a,b) => b.score - a.score);
+
+  $('mTotal').textContent = analyzed.length;
+  $('mStrong').textContent = analyzed.filter(g => g.status === 'FORTE').length;
+  $('mWatch').textContent = analyzed.filter(g => g.status === 'OBSERVAR').length;
+  $('mBlock').textContent = analyzed.filter(g => g.status === 'BLOQUEADO').length;
+  $('mOdd').textContent = analyzed.filter(g => g.oddHidden).length;
+
+  const top3 = analyzed.filter(g => g.status === 'FORTE').slice(0,3);
+  $('top3').innerHTML = top3.length ? top3.map(g => `${g.home} x ${g.away} (${g.score})`).join('<br>') : 'Ainda sem 3 jogos fortes.';
+
+  const odds = analyzed.filter(g => g.oddHidden);
+  $('oddBox').innerHTML = odds.length ? odds.map(g => {
+    const odd = (g.oddHome >= 2.70 && g.oddHome <= 3.40) ? g.oddHome : g.oddAway;
+    return `${g.home} x ${g.away} • odd alvo ${odd} • score ${g.score}`;
+  }).join('<br>') : 'Ainda sem odd escondida clara.';
+
+  $('cards').innerHTML = view.length ? view.map(g => `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:start">
+        <b>${g.league}</b>
+        <span class="pill ${g.badge}">${g.status}</span>
+      </div>
+      <div style="font-size:24px;font-weight:900;margin:10px 0">${g.home} x ${g.away}</div>
+      <div>
+        <span class="pill">Horário ${new Date(g.time).toLocaleTimeString()}</span>
+        <span class="pill">Odd ${g.oddHome} x ${g.oddAway}</span>
+        <span class="pill">GF/GA ${g.gfHome}:${g.gaHome} • ${g.gfAway}:${g.gaAway}</span>
+        <span class="pill">Score ${g.score}/95</span>
+        ${g.oddHidden ? '<span class="pill odd">ODD ESCONDIDA</span>' : ''}
+      </div>
+      <div class="small" style="margin-top:10px">${g.reasons.join(' • ')}</div>
+    </div>
+  `).join('') : '<div class="card">Nenhum jogo no filtro atual.</div>';
+}
+
+async function fetchGames(){
+  $('notice').textContent = 'Buscando jogos...';
+  try {
+    const res = await fetch('/api/games', { cache: 'no-store' });
+    const data = await res.json();
+    games = data.games || [];
+    $('mode').innerHTML = '<b>Modo: ' + (data.source || 'API') + '</b>';
+    $('notice').textContent = data.notice || '';
+    render();
+  } catch (e) {
+    $('mode').innerHTML = '<b>Modo: erro</b>';
+    $('notice').textContent = 'Falha ao buscar jogos.';
+  }
+}
+
+async function health(){
+  try {
+    const r = await fetch('/api/games', { cache: 'no-store' });
+    $('notice').textContent = 'API respondeu com status ' + r.status;
+  } catch (e) {
+    $('notice').textContent = 'API falhou';
+  }
+}
+
+$('refresh').onclick = fetchGames;
+$('health').onclick = health;
+$('clearFilters').onclick = () => { $('search').value=''; $('filterStatus').value='all'; $('windowHours').value='3'; render(); };
+$('search').oninput = render;
+$('filterStatus').oninput = render;
+$('windowHours').oninput = render;
+
+fetchGames();
+</script>
+</body>
+</html>
